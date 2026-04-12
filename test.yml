@@ -1,0 +1,12 @@
+- name: Test automation connectivity
+  hosts: all
+  gather_facts: yes
+
+  tasks:
+    - name: Show hostname
+      command: hostname
+      register: hostname_out
+
+    - name: Print hostname
+      debug:
+        var: hostname_out.stdout
