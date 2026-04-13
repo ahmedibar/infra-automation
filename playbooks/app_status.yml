@@ -1,0 +1,31 @@
+- name: Check Frappe app servers
+  hosts: apps
+  gather_facts: no
+
+  tasks:
+    - name: Check current user
+      command: whoami
+      register: whoami_out
+
+    - name: Show current user
+      debug:
+        var: whoami_out.stdout
+
+    - name: Check bench version
+      shell: |
+        cd ~/frappe-bench && bench --version
+      register: bench_version
+      changed_when: false
+
+    - name: Show bench version
+      debug:
+        var: bench_version.stdout
+
+    - name: Check supervisor status
+      shell: supervisorctl status
+      register: supervisor_status
+      changed_when: false
+
+    - name: Show supervisor status
+      debug:
+        var: supervisor_status.stdout_lines

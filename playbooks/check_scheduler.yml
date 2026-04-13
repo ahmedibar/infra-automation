@@ -1,0 +1,23 @@
+- name: Check scheduler state on app servers
+  hosts: apps
+  gather_facts: no
+
+  tasks:
+    - name: Check scheduler enabled state
+      shell: |
+        cd ~/frappe-bench && bench --site all list-apps >/dev/null 2>&1 && bench doctor
+      register: scheduler_info
+      changed_when: false
+
+    - name: Check supervisor schedule process
+      shell: |
+        supervisorctl status | grep schedule || true
+      register: schedule_process
+      changed_when: false
+
+    - name: Show scheduler info
+      debug:
+        msg:
+          - "Host: {{ inventory_hostname }}"
+          - "bench doctor: {{ scheduler_info.stdout_lines }}"
+          - "schedule process: {{ schedule_process.stdout_lines }}"

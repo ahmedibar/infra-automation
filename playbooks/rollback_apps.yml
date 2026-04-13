@@ -1,0 +1,150 @@
+- name: Rollback selected repos to saved commits
+  hosts: "{{ target }}"
+  gather_facts: no
+  serial: 1
+
+  vars:
+    do_restart: true
+    do_migrate: false
+    do_build: false
+
+  tasks:
+    - name: Validate target
+      assert:
+        that:
+          - target is defined
+          - target in groups['apps']
+        fail_msg: "Pass -e 'target=app_a' or another valid host from the apps group"
+
+    - name: Validate rollback file
+      assert:
+        that:
+          - rollback_file is defined
+          - rollback_file | length > 0
+        fail_msg: "Pass -e 'rollback_file=/home/app/deploy_backups/latest_app_b.rollback' or another rollback file"
+
+    - name: Show rollback inputs
+      debug:
+        msg:
+          - "Target: {{ target }}"
+          - "Rollback file: {{ rollback_file }}"
+          - "selected_repos={{ selected_repos | default('ALL') }}"
+          - "do_restart={{ do_restart }}"
+          - "do_migrate={{ do_migrate }}"
+          - "do_build={{ do_build }}"
+
+    - name: Check rollback file exists
+      stat:
+        path: "{{ rollback_file }}"
+      register: rollback_stat
+
+    - name: Fail if rollback file does not exist
+      assert:
+        that:
+          - rollback_stat.stat.exists
+        fail_msg: "Rollback file not found: {{ rollback_file }}"
+
+    - name: Build selected repo filter
+      set_fact:
+        rollback_repos: "{{ selected_repos.split(',') | map('trim') | list if selected_repos is defined else [] }}"
+
+    - name: Show rollback file contents
+      shell: cat "{{ rollback_file }}"
+      register: rollback_contents
+      changed_when: false
+
+    - name: Print rollback file contents
+      debug:
+        var: rollback_contents.stdout_lines
+
+    - name: Restore repo commits from rollback file
+      shell: |
+        set -e
+        cd ~/frappe-bench/apps
+
+        while read -r app commit; do
+          case "$app" in
+            TARGET=*|TIME=*|REPOS=*|DO_PULL=*|DO_MIGRATE=*|DO_BUILD=*|DO_RESTART=*|"")
+              continue
+              ;;
+          esac
+
+          if [ {{ rollback_repos | length }} -gt 0 ]; then
+            case " {{ rollback_repos | join(' ') }} " in
+              *" $app "*) ;;
+              *) continue ;;
+            esac
+          fi
+
+          if [ -d "$app/.git" ]; then
+            echo "==== $app ===="
+            cd "$app"
+            git reset --hard "$commit"
+            cd ..
+          else
+            echo "==== $app ===="
+            echo "SKIPPED: repo directory not found"
+          fi
+        done < "{{ rollback_file }}"
+      args:
+        executable: /bin/bash
+      register: rollback_result
+      changed_when: true
+
+    - name: Show rollback result
+      debug:
+        var: rollback_result.stdout_lines
+
+    - name: Run bench migrate after rollback if requested
+      shell: |
+        cd ~/frappe-bench
+        bench --site all migrate
+      args:
+        executable: /bin/bash
+      register: migrate_result
+      when: do_migrate | bool
+      changed_when: true
+
+    - name: Show migrate result
+      debug:
+        var: migrate_result.stdout_lines
+      when: do_migrate | bool
+
+    - name: Run bench build after rollback if requested
+      shell: |
+        cd ~/frappe-bench
+        bench build
+      args:
+        executable: /bin/bash
+      register: build_result
+      when: do_build | bool
+      changed_when: true
+
+    - name: Show build result
+      debug:
+        var: build_result.stdout_lines
+      when: do_build | bool
+
+    - name: Restart web and worker services after rollback
+      shell: |
+        supervisorctl restart frappe-bench-web:*
+        supervisorctl restart frappe-bench-workers:*
+      args:
+        executable: /bin/bash
+      register: restart_result
+      when: do_restart | bool
+      changed_when: true
+
+    - name: Show restart result
+      debug:
+        var: restart_result.stdout_lines
+      when: do_restart | bool
+
+    - name: Final supervisor status
+      command: supervisorctl status
+      register: final_status
+      changed_when: false
+
+    - name: Show final supervisor status
+      debug:
+        var: final_status.stdout_lines

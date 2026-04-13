@@ -1,0 +1,68 @@
+- name: Plan deployment
+  hosts: "{{ target }}"
+  gather_facts: no
+
+  tasks:
+    - name: Set repo list
+      set_fact:
+        repos: >-
+          {{
+            (selected_repos.split(',') if selected_repos is defined else managed_repos)
+            | difference(excluded_repos | default([]))
+          }}
+
+    - name: Show repos being inspected
+      debug:
+        var: repos
+
+    - name: Analyze repos
+      shell: |
+        set -e
+        cd ~/frappe-bench/apps
+
+        MIGRATE=0
+        BUILD=0
+
+        for app in {{ repos | join(' ') }}; do
+          if [ -d "$app/.git" ]; then
+            cd "$app"
+
+            BRANCH=$(git branch --show-current)
+            git fetch upstream >/dev/null 2>&1 || true
+
+            LOCAL=$(git rev-parse HEAD)
+            REMOTE=$(git rev-parse upstream/$BRANCH 2>/dev/null || echo "")
+
+            echo "==== $app ===="
+
+            if [ "$LOCAL" != "$REMOTE" ] && [ -n "$REMOTE" ]; then
+              echo "CHANGES: YES"
+
+              git log --oneline HEAD..upstream/$BRANCH || true
+              git diff --name-only HEAD..upstream/$BRANCH || true
+
+              if git diff --name-only HEAD..upstream/$BRANCH | grep -E 'patches|hooks\.py|doctype|fixtures' >/dev/null; then
+                MIGRATE=1
+              fi
+
+              if git diff --name-only HEAD..upstream/$BRANCH | grep -E '(^|/).+\.js$|(^|/).+\.css$|(^|/)public/|(^|/).+\.scss$|(^|/).+\.vue$' >/dev/null; then
+                BUILD=1
+              fi
+            else
+              echo "CHANGES: NO"
+            fi
+
+            cd ..
+          fi
+        done
+
+        echo "=== SUMMARY ==="
+        echo "MIGRATE_REQUIRED=$MIGRATE"
+        echo "BUILD_REQUIRED=$BUILD"
+      args:
+        executable: /bin/bash
+      register: result
+      changed_when: false
+
+    - debug:
+        var: result.stdout_lines

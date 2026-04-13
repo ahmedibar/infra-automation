@@ -1,0 +1,186 @@
+- name: Controlled deploy
+  hosts: "{{ target }}"
+  gather_facts: no
+  serial: 1
+
+  vars:
+    do_pull: false
+    do_migrate: false
+    do_build: false
+    do_restart: true
+
+  tasks:
+    - name: Validate target
+      assert:
+        that:
+          - target is defined
+          - target in groups['apps']
+        fail_msg: "Pass -e 'target=app_a' or another valid host from the apps group"
+
+    - name: Set repo list
+      set_fact:
+        repos: >-
+          {{
+            (selected_repos.split(',') | map('trim') | list if selected_repos is defined else managed_repos)
+            | difference(excluded_repos | default([]))
+          }}
+
+    - name: Ensure repo list is not empty
+      assert:
+        that:
+          - repos | length > 0
+        fail_msg: "No repos selected after applying exclusions"
+
+    - name: Build repo tag for rollback filename
+      set_fact:
+        repo_tag: "{{ repos | join('-') | regex_replace('[^A-Za-z0-9._-]', '_') | truncate(80, True, '') }}"
+
+    - name: Build timestamp
+      shell: date +%F_%H-%M-%S
+      register: deploy_stamp
+      changed_when: false
+
+    - name: Set rollback paths
+      set_fact:
+        backup_dir: "/home/{{ ansible_user }}/deploy_backups"
+        rollback_file: "/home/{{ ansible_user }}/deploy_backups/{{ deploy_stamp.stdout }}_{{ target }}_{{ repo_tag }}.rollback"
+        latest_rollback_file: "/home/{{ ansible_user }}/deploy_backups/latest_{{ target }}.rollback"
+        deploy_history_file: "/home/{{ ansible_user }}/deploy_backups/deploy_history.log"
+
+    - name: Show deploy plan
+      debug:
+        msg:
+          - "Target: {{ target }}"
+          - "Repos: {{ repos }}"
+          - "do_pull={{ do_pull }}"
+          - "do_migrate={{ do_migrate }}"
+          - "do_build={{ do_build }}"
+          - "do_restart={{ do_restart }}"
+          - "Rollback file: {{ rollback_file }}"
+          - "Latest rollback pointer: {{ latest_rollback_file }}"
+
+    - name: Ensure backup directory exists
+      file:
+        path: "{{ backup_dir }}"
+        state: directory
+        mode: "0755"
+
+    - name: Save current commits for rollback
+      shell: |
+        set -e
+        {
+          echo "TARGET={{ target }}"
+          echo "TIME={{ deploy_stamp.stdout }}"
+          echo "REPOS={{ repos | join(',') }}"
+          echo "DO_PULL={{ do_pull }}"
+          echo "DO_MIGRATE={{ do_migrate }}"
+          echo "DO_BUILD={{ do_build }}"
+          echo "DO_RESTART={{ do_restart }}"
+          echo ""
+          cd ~/frappe-bench/apps
+          for app in {{ repos | join(' ') }}; do
+            if [ -d "$app/.git" ]; then
+              cd "$app"
+              echo "$app $(git rev-parse HEAD)"
+              cd ..
+            fi
+          done
+        } > "{{ rollback_file }}"
+        cp "{{ rollback_file }}" "{{ latest_rollback_file }}"
+      args:
+        executable: /bin/bash
+      register: rollback_save_result
+      changed_when: true
+
+    - name: Append deploy history entry
+      shell: |
+        echo "{{ deploy_stamp.stdout }} | target={{ target }} | repos={{ repos | join(',') }} | rollback={{ rollback_file }}" >> "{{ deploy_history_file }}"
+      changed_when: true
+
+    - name: Show saved rollback file
+      debug:
+        msg:
+          - "Rollback file created: {{ rollback_file }}"
+          - "Latest rollback file updated: {{ latest_rollback_file }}"
+
+    - name: Pull selected repos
+      shell: |
+        set -e
+        cd ~/frappe-bench/apps
+        for app in {{ repos | join(' ') }}; do
+          if [ -d "$app/.git" ]; then
+            cd "$app"
+            BRANCH="$(git branch --show-current)"
+            echo "==== $app ===="
+            git pull upstream "$BRANCH"
+            cd ..
+          else
+            echo "==== $app ===="
+            echo "SKIPPED: repo directory not found"
+          fi
+        done
+      args:
+        executable: /bin/bash
+      register: pull_result
+      when: do_pull | bool
+      changed_when: "'Already up to date.' not in pull_result.stdout"
+
+    - name: Show pull result
+      debug:
+        var: pull_result.stdout_lines
+      when: do_pull | bool
+
+    - name: Run bench migrate
+      shell: |
+        cd ~/frappe-bench
+        bench --site all migrate
+      args:
+        executable: /bin/bash
+      register: migrate_result
+      when: do_migrate | bool
+      changed_when: true
+
+    - name: Show migrate result
+      debug:
+        var: migrate_result.stdout_lines
+      when: do_migrate | bool
+
+    - name: Run bench build
+      shell: |
+        cd ~/frappe-bench
+        bench build
+        
+      args:
+        executable: /bin/bash
+      register: build_result
+      when: do_build | bool
+      changed_when: true
+
+    - name: Show build result
+      debug:
+        var: build_result.stdout_lines
+      when: do_build | bool
+
+    - name: Restart web and worker services
+      shell: |
+        supervisorctl restart frappe-bench-web:*
+        supervisorctl restart frappe-bench-workers:*
+      args:
+        executable: /bin/bash
+      register: restart_result
+      when: do_restart | bool
+      changed_when: true
+
+    - name: Show restart result
+      debug:
+        var: restart_result.stdout_lines
+      when: do_restart | bool
+
+    - name: Final supervisor status
+      command: supervisorctl status
+      register: final_status
+      changed_when: false
+
+    - name: Show final supervisor status
+      debug:
+        var: final_status.stdout_lines

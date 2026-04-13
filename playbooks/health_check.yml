@@ -1,0 +1,40 @@
+- name: Read-only health check for app servers
+  hosts: apps
+  gather_facts: no
+
+  tasks:
+    - name: Get hostname
+      command: hostname
+      register: hostname_out
+      changed_when: false
+
+    - name: Get current user
+      command: whoami
+      register: whoami_out
+      changed_when: false
+
+    - name: Check bench version
+      shell: |
+        cd ~/frappe-bench && bench --version
+      register: bench_version
+      changed_when: false
+
+    - name: Check bench doctor
+      shell: |
+        cd ~/frappe-bench && bench doctor
+      register: bench_doctor
+      changed_when: false
+
+    - name: Check supervisor status
+      command: supervisorctl status
+      register: supervisor_status
+      changed_when: false
+
+    - name: Show summary
+      debug:
+        msg:
+          - "Host: {{ hostname_out.stdout }}"
+          - "User: {{ whoami_out.stdout }}"
+          - "Bench: {{ bench_version.stdout_lines | join(' | ') }}"
+          - "Doctor lines: {{ bench_doctor.stdout_lines }}"
+          - "Supervisor lines: {{ supervisor_status.stdout_lines }}"

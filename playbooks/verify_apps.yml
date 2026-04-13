@@ -1,0 +1,30 @@
+- name: Verify app server after deploy
+  hosts: "{{ target }}"
+  gather_facts: no
+
+  tasks:
+    - name: Validate target
+      assert:
+        that:
+          - target is defined
+          - target in groups['apps']
+        fail_msg: "Pass -e 'target=app_a' or -e 'target=app_b'"
+
+    - name: Run bench doctor
+      shell: |
+        cd ~/frappe-bench
+        bench doctor
+      register: bench_doctor
+      changed_when: false
+
+    - name: Check supervisor status
+      command: supervisorctl status
+      register: supervisor_status
+      changed_when: false
+
+    - name: Print verify summary
+      debug:
+        msg:
+          - "Target: {{ target }}"
+          - "bench doctor: {{ bench_doctor.stdout_lines }}"
+          - "supervisor status: {{ supervisor_status.stdout_lines }}"

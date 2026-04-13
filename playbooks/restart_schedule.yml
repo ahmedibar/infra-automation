@@ -1,0 +1,12 @@
+- name: Restart only the Frappe schedule process on chosen host
+  hosts: "{{ target }}"
+  gather_facts: no
+
+  tasks:
+    - name: Restart schedule process
+      command: supervisorctl restart frappe-bench-workers:frappe-bench-frappe-schedule
+      register: restart_out
+
+    - name: Show restart result
+      debug:
+        var: restart_out.stdout_lines

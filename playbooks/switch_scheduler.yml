@@ -1,0 +1,37 @@
+- name: Switch scheduler ownership
+  hosts: apps
+  gather_facts: no
+
+  vars:
+    schedule_process_name: "frappe-bench-workers:frappe-bench-frappe-schedule"
+
+  tasks:
+    - name: Use default scheduler if not provided
+      set_fact:
+        scheduler_target: "{{ scheduler_target | default(default_scheduler_owner) }}"
+
+    - name: Validate scheduler target
+      assert:
+        that:
+          - scheduler_target in groups['apps']
+        fail_msg: "Invalid scheduler_target"
+
+    - name: Start scheduler on target
+      command: supervisorctl start {{ schedule_process_name }}
+      when: inventory_hostname == scheduler_target
+      ignore_errors: true
+
+    - name: Stop scheduler on others
+      command: supervisorctl stop {{ schedule_process_name }}
+      when: inventory_hostname != scheduler_target
+      ignore_errors: true
+
+    - name: Show final state
+      shell: supervisorctl status | grep schedule || true
+      register: result
+      changed_when: false
+
+    - debug:
+        msg:
+          - "Host: {{ inventory_hostname }}"
+          - "{{ result.stdout_lines }}"
