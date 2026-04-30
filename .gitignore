@@ -1,4 +1,4 @@
 *.retry
 .env
 secrets/
-ansible-venv/
+.ansible-venv/

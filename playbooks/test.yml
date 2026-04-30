@@ -1,8 +1,14 @@
 - name: Test automation connectivity
   hosts: all
-  gather_facts: yes
+  gather_facts: no
 
   tasks:
+    - name: Show managed repo variables
+      ansible.builtin.debug:
+        msg:
+          - "managed_repos={{ managed_repos | default('UNDEFINED') }}"
+          - "excluded_repos={{ excluded_repos | default('UNDEFINED') }}"
+          - "default_scheduler_owner={{ default_scheduler_owner | default('UNDEFINED') }}"
     - name: Show hostname
       command: hostname
       register: hostname_out
